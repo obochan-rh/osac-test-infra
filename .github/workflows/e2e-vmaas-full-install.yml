@@ -1473,6 +1473,11 @@ jobs:
         run: |
           KUBECONFIG_PATH="$RUNNER_TEMP/kubeconfig"
 
+          # The step env carries the raw input, not the resolve
+          # step's normalized value. Normalize here too so a
+          # whitespace-only value falls back to the suite selection
+          # instead of selecting zero paths.
+          TEST_PATHS_INPUT=$(printf '%s' "${TEST_PATHS_INPUT}" | xargs)
           TEST_ARGS="tests/e2e/"
           if [ -n "${TEST_PATHS_INPUT}" ]; then
             TEST_ARGS=""
@@ -1576,6 +1581,11 @@ jobs:
 
             KUBECONFIG_PATH="$RUNNER_TEMP/kubeconfig"
 
+            # The step env carries the raw input, not the resolve
+            # step's normalized value. Normalize here too so a
+            # whitespace-only value falls back to the suite selection
+            # instead of selecting zero paths.
+            TEST_PATHS_INPUT=$(printf '%s' "${TEST_PATHS_INPUT}" | xargs)
             TEST_ARGS="tests/e2e/"
             if [ -n "${TEST_PATHS_INPUT}" ]; then
               TEST_ARGS=""

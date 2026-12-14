@@ -319,9 +319,10 @@ owns the triggers — GitHub Actions triggers are per-file, so this keeps unrela
 Both flavors accept `test-suite`/`test-filter`/`test-marker` inputs and output
 JUnit XML to `reports/`. The full-install flavor also takes `ingress-driver`
 (`gatewayapi` or `envoy` to pin a driver; empty uses the chart default, which
-is what the standard suites do) and `test-paths` (explicit `tests/e2e/` .py
-paths that replace the `test-suite` directory selection; the Gateway API
-suite, OSAC-8548, selects its files with it).
+is what the standard suites do) and `test-paths` (test file paths, each
+relative to `tests/e2e/` — e.g. `vmaas/sanity/test_x.py` — that replace
+the `test-suite` directory selection; the Gateway API suite, OSAC-8548,
+selects its files with it).
 
 **Fork PR workflow**:
 - `.github/workflows/e2e-pr.yml` — the shared osac-ci decision; a member of the organization starts suites with the comment `/test` or `/test vmaas caas`

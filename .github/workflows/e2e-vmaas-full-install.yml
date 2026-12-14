@@ -1132,7 +1132,6 @@ jobs:
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
           INSTALLER_NAMESPACE: ${{ inputs.namespace }}
-        env:
           INGRESS_DRIVER: ${{ inputs.ingress-driver }}
         run: |
           cd "${INSTALLER_DIR}"
@@ -1409,6 +1408,10 @@ jobs:
           # tests/e2e/ (suite dirs, letters/digits/_/-, no ".."). Same
           # fail-closed rule as test-suite above -- caller-controlled
           # input that flows straight into the pytest invocation.
+          # Normalize first so a whitespace-only input reads as unset
+          # and falls back to the test-suite selection instead of
+          # selecting zero paths.
+          TEST_PATHS_INPUT=$(printf '%s' "${TEST_PATHS_INPUT}" | xargs)
           if [[ -n "${TEST_PATHS_INPUT}" ]]; then
             for path in ${TEST_PATHS_INPUT}; do
               if [[ ! "${path}" =~ ^[A-Za-z0-9_/.-]+\.py$ ]] || [[ "${path}" == *..* ]]; then

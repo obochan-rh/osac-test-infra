@@ -19,6 +19,16 @@ on:
         required: false
         type: string
         default: ""
+      ingress-driver:
+        description: "Ingress driver for the installed OSAC: envoy, gatewayapi, or empty to use the chart's default (the standard suites follow the default; a suite that must pin a driver sets this)."
+        required: false
+        type: string
+        default: ""
+      test-paths:
+        description: "Space-separated test file paths under tests/e2e/ (e.g. 'vmaas/sanity/test_x.py'). Replaces the test-suite directory selection; empty uses test-suite."
+        required: false
+        type: string
+        default: ""
       namespace:
         description: "OSAC namespace on the cluster"
         required: false
@@ -1122,14 +1132,30 @@ jobs:
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
           INSTALLER_NAMESPACE: ${{ inputs.namespace }}
+        env:
+          INGRESS_DRIVER: ${{ inputs.ingress-driver }}
         run: |
           cd "${INSTALLER_DIR}"
-          make install-infra PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}"
+          # Empty means "use the chart default": pass nothing, so the
+          # standard suites always test whatever actually ships.
+          INFRA_ARGS=()
+          if [[ "${INGRESS_DRIVER}" == "gatewayapi" ]]; then
+            # Quote the value: a make command-line argument is one word, and
+            # an unquoted --set splits into two shell words that never reach Helm.
+            INFRA_ARGS=(INFRA_HELM_ARGS='--set gatewayapi.enabled=true')
+          elif [[ "${INGRESS_DRIVER}" == "envoy" ]]; then
+            INFRA_ARGS=(INFRA_HELM_ARGS='--set gatewayapi.enabled=false')
+          elif [[ -n "${INGRESS_DRIVER}" ]]; then
+            echo "::error::ingress-driver '${INGRESS_DRIVER}' is not 'envoy', 'gatewayapi' or empty" >&2
+            exit 1
+          fi
+          make install-infra PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" "${INFRA_ARGS[@]}"
 
       - name: Install OSAC
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
           INSTALLER_NAMESPACE: ${{ inputs.namespace }}
+          INGRESS_DRIVER: ${{ inputs.ingress-driver }}
           INSTALLER_VM_TEMPLATE: ${{ inputs.vm-template }}
           INSTALLER_CLUSTER_TEMPLATE: ${{ inputs.cluster-template }}
           AAP_LICENSE_FILE: ${{ runner.temp }}/aap-license.zip
@@ -1275,7 +1301,11 @@ jobs:
           elif [[ -n "${CHART_OCI_REPO}" ]]; then
             CHART_OCI_ARGS=(OSAC_CHART_OCI_REF="oci://${CHART_OCI_REPO}" OSAC_CHART_OCI_VERSION="${CHART_VERSION}")
           fi
-          make install-osac AAP_LICENSE_FILE="${AAP_LICENSE_FILE}" PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" EXTRA_HELM_ARGS="${SET_ARGS[*]}" "${CHART_OCI_ARGS[@]}"
+          DRIVER_ARGS=()
+          if [[ -n "${INGRESS_DRIVER}" ]]; then
+            DRIVER_ARGS=(INGRESS_DRIVER="${INGRESS_DRIVER}")
+          fi
+          make install-osac AAP_LICENSE_FILE="${AAP_LICENSE_FILE}" PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" EXTRA_HELM_ARGS="${SET_ARGS[*]}" "${DRIVER_ARGS[@]}" "${CHART_OCI_ARGS[@]}"
 
           # Create test tenants (CI-only — the Tenant CRD exists after helm install)
           for tenant in "${INSTALLER_NAMESPACE}" shared; do
@@ -1354,6 +1384,7 @@ jobs:
         env:
           TEST_SUITE: ${{ inputs.test-suite }}
           TEST_MARKER: ${{ inputs.test-marker }}
+          TEST_PATHS_INPUT: ${{ inputs.test-paths }}
         run: |
           # VMaaS/CaaS test content hasn't moved into sanity/regression/serial
           # tier subdirectories yet (only .gitkeep scaffolding exists as of
@@ -1374,6 +1405,19 @@ jobs:
             exit 1
           fi
 
+          # Explicit test paths: each token must be a .py path under
+          # tests/e2e/ (suite dirs, letters/digits/_/-, no ".."). Same
+          # fail-closed rule as test-suite above -- caller-controlled
+          # input that flows straight into the pytest invocation.
+          if [[ -n "${TEST_PATHS_INPUT}" ]]; then
+            for path in ${TEST_PATHS_INPUT}; do
+              if [[ ! "${path}" =~ ^[A-Za-z0-9_/.-]+\.py$ ]] || [[ "${path}" == *..* ]]; then
+                echo "::error::test-paths token '${path}' is not a valid tests/e2e/ .py path" >&2
+                exit 1
+              fi
+            done
+          fi
+
           EFFECTIVE_TEST_SUITE="${TEST_SUITE}"
           if [[ "${TEST_SUITE}" == */* ]]; then
             SUITE_DIR="tests/e2e/${TEST_SUITE}"
@@ -1383,6 +1427,7 @@ jobs:
             fi
           fi
           echo "EFFECTIVE_TEST_SUITE=${EFFECTIVE_TEST_SUITE}" >> "$GITHUB_ENV"
+          echo "TEST_PATHS_INPUT=${TEST_PATHS_INPUT}" >> "$GITHUB_ENV"
           # The recorded test selection: the exact pytest path arguments the
           # test steps pass, including the references/ addition a marker
           # triggers for vmaas (references/ holds CaaS and BMaaS tests too,
@@ -1393,7 +1438,12 @@ jobs:
           # to identical results so the recorded value cannot drift from
           # what pytest collected.
           TEST_PATHS="tests/e2e/"
-          if [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
+          if [ -n "${TEST_PATHS_INPUT}" ]; then
+            TEST_PATHS=""
+            for path in ${TEST_PATHS_INPUT}; do
+              TEST_PATHS="${TEST_PATHS} tests/e2e/${path}"
+            done
+          elif [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
             TEST_PATHS="tests/e2e/${EFFECTIVE_TEST_SUITE}/"
             if [ -n "${TEST_MARKER}" ]; then
               case "${EFFECTIVE_TEST_SUITE}" in
@@ -1411,6 +1461,7 @@ jobs:
         env:
           TEST_FILTER: ${{ inputs.test-filter }}
           TEST_MARKER: ${{ inputs.test-marker }}
+          TEST_PATHS_INPUT: ${{ inputs.test-paths }}
           OSAC_NAMESPACE: ${{ inputs.namespace }}
           OSAC_VM_TEMPLATE: ${{ inputs.vm-template }}
           OSAC_CLUSTER_TEMPLATE: ${{ inputs.cluster-template }}
@@ -1420,7 +1471,12 @@ jobs:
           KUBECONFIG_PATH="$RUNNER_TEMP/kubeconfig"
 
           TEST_ARGS="tests/e2e/"
-          if [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
+          if [ -n "${TEST_PATHS_INPUT}" ]; then
+            TEST_ARGS=""
+            for path in ${TEST_PATHS_INPUT}; do
+              TEST_ARGS="${TEST_ARGS} tests/e2e/${path}"
+            done
+          elif [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
             TEST_ARGS="tests/e2e/${EFFECTIVE_TEST_SUITE}/"
             # Run references tests alongside vmaas suite
             if [ -n "${TEST_MARKER}" ]; then
@@ -1484,6 +1540,7 @@ jobs:
         env:
           TEST_FILTER: ${{ inputs.test-filter }}
           TEST_MARKER: ${{ inputs.test-marker }}
+          TEST_PATHS_INPUT: ${{ inputs.test-paths }}
           OSAC_NAMESPACE: ${{ inputs.namespace }}
           OSAC_VM_TEMPLATE: ${{ inputs.vm-template }}
           OSAC_CLUSTER_TEMPLATE: ${{ inputs.cluster-template }}
@@ -1517,7 +1574,12 @@ jobs:
             KUBECONFIG_PATH="$RUNNER_TEMP/kubeconfig"
 
             TEST_ARGS="tests/e2e/"
-            if [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
+            if [ -n "${TEST_PATHS_INPUT}" ]; then
+              TEST_ARGS=""
+              for path in ${TEST_PATHS_INPUT}; do
+                TEST_ARGS="${TEST_ARGS} tests/e2e/${path}"
+              done
+            elif [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
               TEST_ARGS="tests/e2e/${EFFECTIVE_TEST_SUITE}/"
               # Run references tests alongside vmaas suite
               if [ -n "${TEST_MARKER}" ]; then

@@ -1051,6 +1051,41 @@ class TestRecordedSelection:
         assert recorded == ["tests/e2e/vmaas/sanity/test_a.py", "tests/e2e/vmaas/sanity/test_b.py"], recorded
         assert recorded == ran
 
+    def test_a_whitespace_only_paths_input_falls_back_to_the_suite_selection(self, workflow: dict) -> None:
+        """A whitespace-only test-paths input must read as unset: every block
+        normalizes before the nonempty check, so the selection falls back to
+        the configured suite instead of handing pytest zero paths. Spans the
+        normalization itself (the explicit-paths test extracts from below it),
+        on both the recorded selection and the plain test step's TEST_ARGS;
+        the capture command's block is pinned byte-identical to the plain
+        step's by the mirror test below. VMaaS only: the other machineries
+        do not take the input."""
+        if "VMaaS" not in workflow["name"]:
+            pytest.skip("test-paths is a VMaaS-machinery input (OSAC-8548)")
+        raw = "   "
+        resolve_script = self.resolve_step(workflow)["run"]
+        resolve_block = re.search(r'(?ms)^TEST_PATHS_INPUT=\$\(printf.*?"\$GITHUB_OUTPUT"$', resolve_script)
+        assert resolve_block, "normalization + selection not found in the resolve step"
+        run_script = step_by_id(steps_of(workflow), "test")["run"]
+        run_block = re.search(r"(?ms)^TEST_PATHS_INPUT=\$\(printf.*?(?=^FILTER_ARGS)", run_script)
+        assert run_block, "TEST_PATHS_INPUT normalization + TEST_ARGS not found in the plain test step"
+
+        preamble = (
+            f"TEST_SUITE='vmaas'\nEFFECTIVE_TEST_SUITE='vmaas'\nTEST_MARKER=''\n"
+            f"TEST_PATHS_INPUT={raw!r}\nGITHUB_OUTPUT=/dev/null\nGITHUB_ENV=/dev/null\n"
+        )
+        resolve_probe = preamble + resolve_block.group(0) + "\nprintf '%s\\n' \"${TEST_PATHS}\"\n"
+        run_probe = preamble + run_block.group(0) + "\nprintf '%s\\n' ${TEST_ARGS}\n"
+
+        recorded = subprocess.run(
+            ["bash", "-c", resolve_probe], capture_output=True, text=True, check=True
+        ).stdout.split()
+        ran = subprocess.run(
+            ["bash", "-c", run_probe], capture_output=True, text=True, check=True
+        ).stdout.split()
+        assert recorded == ["tests/e2e/vmaas/"], recorded
+        assert recorded == ran, (recorded, ran)
+
     def test_the_capture_commands_selection_block_is_identical_to_the_plain_test_step(self, workflow: dict) -> None:
         """Under ci-observe the action's command: block runs instead of the
         plain test step, so the differential test above must describe it too.

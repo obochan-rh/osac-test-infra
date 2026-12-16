@@ -316,10 +316,11 @@ owns the triggers — GitHub Actions triggers are per-file, so this keeps unrela
   - `.github/workflows/e2e-vmaas-full-install-caller.yml` — triggers on PR to `main`, a 12-hour
     schedule (`0 */12 * * *`), and `workflow_dispatch`; calls `e2e-vmaas-full-install.yml`
 
-Both flavors accept `test-suite`/`test-filter`/`test-marker` inputs and output
-JUnit XML to `reports/`. The full-install flavor also takes `ingress-driver`
-(`gatewayapi` or `envoy` to pin a driver; empty uses the chart default, which
-is what the standard suites do) and `test-paths` (test file paths, each
+Both flavors accept `test-suite`/`test-filter` inputs and output
+JUnit XML to `reports/`. The full-install flavor also accepts `test-marker`,
+`ingress-driver` (`gatewayapi` or `envoy` to pin a driver; empty uses the
+installer's default, `envoy`, which is what the standard suites do) and
+`test-paths` (test file paths, each
 relative to `tests/e2e/` — e.g. `vmaas/sanity/test_x.py` — that replace
 the `test-suite` directory selection; the Gateway API suite, OSAC-8548,
 selects its files with it).

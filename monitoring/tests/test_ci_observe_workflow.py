@@ -1040,16 +1040,21 @@ class TestRecordedSelection:
             f"TEST_PATHS_INPUT={paths!r}\nGITHUB_OUTPUT=/dev/null\n"
         )
         resolve_probe = preamble + resolve_block.group(0) + "\nprintf '%s\\n' \"${TEST_PATHS}\"\n"
-        run_probe = preamble + run_block.group(0) + "\nprintf '%s\\n' ${TEST_ARGS}\n"
+        run_probe = preamble + run_block.group(0) + "\nprintf '%s\\n' \"${TEST_ARGS}\"\n"
 
+        # Exact strings, not .split(): the recorded selection feeds the
+        # capture action as the test-suite input, so a leading space (the
+        # paths-mode loop used to prefix one) is a real defect, not
+        # whitespace noise the split would absorb.
         recorded = subprocess.run(
             ["bash", "-c", resolve_probe], capture_output=True, text=True, check=True
-        ).stdout.split()
+        ).stdout
         ran = subprocess.run(
             ["bash", "-c", run_probe], capture_output=True, text=True, check=True
-        ).stdout.split()
-        assert recorded == ["tests/e2e/vmaas/sanity/test_a.py", "tests/e2e/vmaas/sanity/test_b.py"], recorded
-        assert recorded == ran
+        ).stdout
+        expected = "tests/e2e/vmaas/sanity/test_a.py tests/e2e/vmaas/sanity/test_b.py\n"
+        assert recorded == expected, recorded
+        assert ran == expected, ran
 
     def test_a_whitespace_only_paths_input_falls_back_to_the_suite_selection(self, workflow: dict) -> None:
         """A whitespace-only test-paths input must read as unset: every block

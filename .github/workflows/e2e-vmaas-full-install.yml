@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       ingress-driver:
-        description: "Ingress driver for the installed OSAC: envoy, gatewayapi, or empty to use the chart's default (the standard suites follow the default; a suite that must pin a driver sets this)."
+        description: "Ingress driver for the installed OSAC: envoy, gatewayapi, or empty to use the installer's default (envoy; the standard suites follow the default; a suite that must pin a driver sets this)."
         required: false
         type: string
         default: ""
@@ -1132,20 +1132,26 @@ jobs:
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
           INSTALLER_NAMESPACE: ${{ inputs.namespace }}
-          INGRESS_DRIVER: ${{ inputs.ingress-driver }}
+          # The raw input, not INGRESS_DRIVER: a defined-but-empty
+          # INGRESS_DRIVER env var defeats the installer's
+          # `INGRESS_DRIVER ?= envoy` default (make treats an empty
+          # environment variable as set) and trips the installer's
+          # fail-closed driver check. INGRESS_DRIVER only ever reaches
+          # make as an explicit command-line argument below.
+          INGRESS_DRIVER_INPUT: ${{ inputs.ingress-driver }}
         run: |
           cd "${INSTALLER_DIR}"
-          # Empty means "use the chart default": pass nothing, so the
+          # Empty means "use the installer default": pass nothing, so the
           # standard suites always test whatever actually ships.
           INFRA_ARGS=()
-          if [[ "${INGRESS_DRIVER}" == "gatewayapi" ]]; then
+          if [[ "${INGRESS_DRIVER_INPUT}" == "gatewayapi" ]]; then
             # Quote the value: a make command-line argument is one word, and
             # an unquoted --set splits into two shell words that never reach Helm.
             INFRA_ARGS=(INFRA_HELM_ARGS='--set gatewayapi.enabled=true')
-          elif [[ "${INGRESS_DRIVER}" == "envoy" ]]; then
+          elif [[ "${INGRESS_DRIVER_INPUT}" == "envoy" ]]; then
             INFRA_ARGS=(INFRA_HELM_ARGS='--set gatewayapi.enabled=false')
-          elif [[ -n "${INGRESS_DRIVER}" ]]; then
-            echo "::error::ingress-driver '${INGRESS_DRIVER}' is not 'envoy', 'gatewayapi' or empty" >&2
+          elif [[ -n "${INGRESS_DRIVER_INPUT}" ]]; then
+            echo "::error::ingress-driver '${INGRESS_DRIVER_INPUT}' is not 'envoy', 'gatewayapi' or empty" >&2
             exit 1
           fi
           make install-infra PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" "${INFRA_ARGS[@]}"
@@ -1154,7 +1160,9 @@ jobs:
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig
           INSTALLER_NAMESPACE: ${{ inputs.namespace }}
-          INGRESS_DRIVER: ${{ inputs.ingress-driver }}
+          # Raw input, same reason as the install-infra step: never export
+          # INGRESS_DRIVER itself with an empty value.
+          INGRESS_DRIVER_INPUT: ${{ inputs.ingress-driver }}
           INSTALLER_VM_TEMPLATE: ${{ inputs.vm-template }}
           INSTALLER_CLUSTER_TEMPLATE: ${{ inputs.cluster-template }}
           AAP_LICENSE_FILE: ${{ runner.temp }}/aap-license.zip
@@ -1301,8 +1309,8 @@ jobs:
             CHART_OCI_ARGS=(OSAC_CHART_OCI_REF="oci://${CHART_OCI_REPO}" OSAC_CHART_OCI_VERSION="${CHART_VERSION}")
           fi
           DRIVER_ARGS=()
-          if [[ -n "${INGRESS_DRIVER}" ]]; then
-            DRIVER_ARGS=(INGRESS_DRIVER="${INGRESS_DRIVER}")
+          if [[ -n "${INGRESS_DRIVER_INPUT}" ]]; then
+            DRIVER_ARGS=(INGRESS_DRIVER="${INGRESS_DRIVER_INPUT}")
           fi
           make install-osac AAP_LICENSE_FILE="${AAP_LICENSE_FILE}" PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" EXTRA_HELM_ARGS="${SET_ARGS[*]}" "${DRIVER_ARGS[@]}" "${CHART_OCI_ARGS[@]}"
 
@@ -1444,7 +1452,7 @@ jobs:
           if [ -n "${TEST_PATHS_INPUT}" ]; then
             TEST_PATHS=""
             for path in ${TEST_PATHS_INPUT}; do
-              TEST_PATHS="${TEST_PATHS} tests/e2e/${path}"
+              TEST_PATHS="${TEST_PATHS:+${TEST_PATHS} }tests/e2e/${path}"
             done
           elif [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
             TEST_PATHS="tests/e2e/${EFFECTIVE_TEST_SUITE}/"
@@ -1482,7 +1490,7 @@ jobs:
           if [ -n "${TEST_PATHS_INPUT}" ]; then
             TEST_ARGS=""
             for path in ${TEST_PATHS_INPUT}; do
-              TEST_ARGS="${TEST_ARGS} tests/e2e/${path}"
+              TEST_ARGS="${TEST_ARGS:+${TEST_ARGS} }tests/e2e/${path}"
             done
           elif [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
             TEST_ARGS="tests/e2e/${EFFECTIVE_TEST_SUITE}/"
@@ -1590,7 +1598,7 @@ jobs:
             if [ -n "${TEST_PATHS_INPUT}" ]; then
               TEST_ARGS=""
               for path in ${TEST_PATHS_INPUT}; do
-                TEST_ARGS="${TEST_ARGS} tests/e2e/${path}"
+                TEST_ARGS="${TEST_ARGS:+${TEST_ARGS} }tests/e2e/${path}"
               done
             elif [ -n "${EFFECTIVE_TEST_SUITE}" ]; then
               TEST_ARGS="tests/e2e/${EFFECTIVE_TEST_SUITE}/"

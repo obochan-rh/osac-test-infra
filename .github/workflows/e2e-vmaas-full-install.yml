@@ -1177,6 +1177,12 @@ jobs:
           fi
           make install-infra PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" "${INFRA_ARGS[@]}"
 
+      # The gatewayapi install reaches the installer's uv-run values
+      # check; envoy-mode installs never do.
+      - name: Install uv
+        if: inputs.ingress-driver == 'gatewayapi'
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.6.0
+
       - name: Install OSAC
         env:
           KUBECONFIG: ${{ runner.temp }}/kubeconfig

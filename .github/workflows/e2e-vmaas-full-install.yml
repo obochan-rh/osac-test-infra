@@ -1361,6 +1361,14 @@ jobs:
           DRIVER_ARGS=()
           if [[ -n "${INGRESS_DRIVER_INPUT}" ]]; then
             DRIVER_ARGS=(INGRESS_DRIVER="${INGRESS_DRIVER_INPUT}")
+            # The CI clusters are single-network: a gatewayapi install must
+            # pick the shared-Gateway mode explicitly or the installer's
+            # fail-closed gate (OSAC-8612) rejects the render before Helm
+            # runs. The private GatewayClass the gate asks for cannot exist
+            # on a CI cluster.
+            if [[ "${INGRESS_DRIVER_INPUT}" == "gatewayapi" ]]; then
+              DRIVER_ARGS+=(INTERNAL_SHARED_INGRESS=true)
+            fi
           fi
           make install-osac AAP_LICENSE_FILE="${AAP_LICENSE_FILE}" PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" EXTRA_HELM_ARGS="${SET_ARGS[*]}" "${DRIVER_ARGS[@]}" "${CHART_OCI_ARGS[@]}"
 

@@ -1172,10 +1172,15 @@ jobs:
           INGRESS_DRIVER_INPUT: ${{ inputs.ingress-driver }}
         run: |
           cd "${INSTALLER_DIR}"
-          # Empty means "use the installer default": pass nothing, so the
-          # standard suites always test whatever actually ships.
+          # Empty means "use the installer default": pass nothing to
+          # INGRESS_DRIVER, so the standard suites always test whatever
+          # actually ships. The chart default flipped to gatewayapi
+          # (OSAC-9187): an empty input therefore provisions the Gateway
+          # API infra and the shared-ingress flag that a default install
+          # needs. Under the older envoy default the extra GatewayClass is
+          # inert, so this is safe to land before the flip.
           INFRA_ARGS=()
-          if [[ "${INGRESS_DRIVER_INPUT}" == "gatewayapi" ]]; then
+          if [[ "${INGRESS_DRIVER_INPUT}" == "gatewayapi" || -z "${INGRESS_DRIVER_INPUT}" ]]; then
             # Quote the value: a make command-line argument is one word, and
             # an unquoted --set splits into two shell words that never reach Helm.
             INFRA_ARGS=(INFRA_HELM_ARGS='--set gatewayapi.enabled=true')
@@ -1188,9 +1193,10 @@ jobs:
           make install-infra PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" "${INFRA_ARGS[@]}"
 
       # The gatewayapi install reaches the installer's uv-run values
-      # check; envoy-mode installs never do.
+      # check; so does the default install once the chart default flips
+      # (OSAC-9187). Only the explicit envoy leg skips it.
       - name: Install uv
-        if: inputs.ingress-driver == 'gatewayapi'
+        if: inputs.ingress-driver != 'envoy'
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.6.0
 
       - name: Install OSAC
@@ -1361,14 +1367,16 @@ jobs:
           DRIVER_ARGS=()
           if [[ -n "${INGRESS_DRIVER_INPUT}" ]]; then
             DRIVER_ARGS=(INGRESS_DRIVER="${INGRESS_DRIVER_INPUT}")
-            # The CI clusters are single-network: a gatewayapi install must
-            # pick the shared-Gateway mode explicitly or the installer's
-            # fail-closed gate (OSAC-8612) rejects the render before Helm
-            # runs. The private GatewayClass the gate asks for cannot exist
-            # on a CI cluster.
-            if [[ "${INGRESS_DRIVER_INPUT}" == "gatewayapi" ]]; then
-              DRIVER_ARGS+=(INTERNAL_SHARED_INGRESS=true)
-            fi
+          fi
+          # The CI clusters are single-network: a gatewayapi install must
+          # pick the shared-Gateway mode explicitly or the installer's
+          # fail-closed gate (OSAC-8612) rejects the render before Helm
+          # runs. The private GatewayClass the gate asks for cannot exist
+          # on a CI cluster. An empty input follows the chart default
+          # (gatewayapi after the OSAC-9187 flip), so it needs the flag
+          # too; under the older envoy default the make variable is inert.
+          if [[ "${INGRESS_DRIVER_INPUT}" != "envoy" ]]; then
+            DRIVER_ARGS+=(INTERNAL_SHARED_INGRESS=true)
           fi
           make install-osac AAP_LICENSE_FILE="${AAP_LICENSE_FILE}" PLATFORM=openshift PROFILE=vmaas-ci NS="${INSTALLER_NAMESPACE}" EXTRA_HELM_ARGS="${SET_ARGS[*]}" "${DRIVER_ARGS[@]}" "${CHART_OCI_ARGS[@]}"
 
